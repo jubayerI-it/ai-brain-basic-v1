@@ -1,0 +1,6 @@
+{
+  "name": "AI BRAIN",
+  "description": "Smart reminders, voice & text AI assistant, and memory notes with Bangla and English support. Never Forget What Matters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

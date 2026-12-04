@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ==================== HELPER FUNCTIONS ====================
+
+    // User must be authenticated and email verified
+    function isAuthenticated() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    // Current user's UID
+    function currentUid() {
+      return request.auth.uid;
+    }
+
+    // Check if user owns the document (ownerUid matches current user)
+    function isOwner(resource) {
+      return resource.data.ownerUid == currentUid();
+    }
+
+    // Check if new data's ownerUid matches current user (immutable on create/update)
+    function newDataIsOwner() {
+      return request.resource.data.ownerUid == currentUid();
+    }
+
+    // Document ID must match path
+    function docIdMatches(resource) {
+      return resource.id == request.resource.id;
+    }
+
+    // Validate revision increments by exactly 1 on update
+    function revisionIncrementedByOne(resource) {
+      return request.resource.data.revision == resource.data.revision + 1;
+    }
+
+    // OwnerUid is immutable (cannot be changed after creation)
+    function ownerUidImmutable(resource) {
+      return request.resource.data.ownerUid == resource.data.ownerUid;
+    }
+
+    // DeletedAtMillis can only increase (tombstone progression)
+    function deletedAtMillisMonotonic(resource) {
+      return request.resource.data.deletedAtMillis >= resource.data.deletedAtMillis;
+    }
+
+    // Validate required fields exist and have correct types
+    function hasRequiredReminderFields() {
+      let data = request.resource.data;
+      return data.id is string
+        && data.ownerUid is string
+        && data.revision is int
+        && data.deletedAtMillis is int
+        && data.titleEn is string
+        && data.titleBn is string
+        && data.descriptionEn is string
+        && data.descriptionBn is string
+        && data.category is string
+        && data.dateEpochMillis is int
+        && data.hour24 is int
+        && data.minute is int
+        && data.repeatFrequency is string
+        && data.customRepeatRule is string
+        && data.priority is string
+        && data.notificationsEnabled is bool
+        && data.isCompleted is bool
+        && data.createdAtMillis is int
+        && data.updatedAtMillis is int;
+    }
+
+    function hasRequiredNoteFields() {
+      let data = request.resource.data;
+      return data.id is string
+        && data.ownerUid is string
+        && data.revision is int
+        && data.deletedAtMillis is int
+        && data.titleEn is string
+        && data.titleBn is string
+        && data.bodyEn is string
+        && data.bodyBn is string
+        && data.tagEn is string
+        && data.tagBn is string
+        && data.timestampEn is string
+        && data.timestampBn is string
+        && data.category is string
+        && data.isPinned is bool
+        && data.createdAtMillis is int
+        && data.updatedAtMillis is int;
+    }
+
+    // ==================== USER-SCOPED REMINDERS ====================
+
+    match /users/{uid}/reminders/{reminderId} {
+
+      // READ: Authenticated, verified email, owner only
+      allow read: if isAuthenticated()
+        && uid == currentUid()
+        && isOwner(resource);
+
+      // CREATE: Authenticated, verified email, owner matches, valid fields, doc ID matches, revision starts at 1
+      allow create: if isAuthenticated()
+        && uid == currentUid()
+        && newDataIsOwner()
+        && docIdMatches(resource)
+        && request.resource.data.revision == 1
+        && hasRequiredReminderFields()
+        && request.resource.data.deletedAtMillis == 0
+        && request.resource.data.syncState in ['LOCAL_ONLY', 'PENDING', 'SYNCED', 'CONFLICT'];
+
+      // UPDATE: Authenticated, verified email, owner matches, ownerUid immutable, revision +1, valid fields, doc ID matches
+      allow update: if isAuthenticated()
+        && uid == currentUid()
+        && isOwner(resource)
+        && newDataIsOwner()
+        && ownerUidImmutable(resource)
+        && revisionIncrementedByOne(resource)
+        && hasRequiredReminderFields()
+        && docIdMatches(resource)
+        && deletedAtMillisMonotonic(resource);
+
+      // DELETE: Forbidden - use tombstones (soft delete via update with deletedAtMillis)
+      // Hard delete is NOT allowed - data must be retained for sync integrity
+      allow delete: if false;
+
+    }
+
+    // ==================== USER-SCOPED MEMORY NOTES ====================
+
+    match /users/{uid}/memoryNotes/{noteId} {
+
+      // READ: Authenticated, verified email, owner only
+      allow read: if isAuthenticated()
+        && uid == currentUid()
+        && isOwner(resource);
+
+      // CREATE: Authenticated, verified email, owner matches, valid fields, doc ID matches, revision starts at 1
+      allow create: if isAuthenticated()
+        && uid == currentUid()
+        && newDataIsOwner()
+        && docIdMatches(resource)
+        && request.resource.data.revision == 1
+        && hasRequiredNoteFields()
+        && request.resource.data.deletedAtMillis == 0
+        && request.resource.data.syncState in ['LOCAL_ONLY', 'PENDING', 'SYNCED', 'CONFLICT'];
+
+      // UPDATE: Authenticated, verified email, owner matches, ownerUid immutable, revision +1, valid fields, doc ID matches
+      allow update: if isAuthenticated()
+        && uid == currentUid()
+        && isOwner(resource)
+        && newDataIsOwner()
+        && ownerUidImmutable(resource)
+        && revisionIncrementedByOne(resource)
+        && hasRequiredNoteFields()
+        && docIdMatches(resource)
+        && deletedAtMillisMonotonic(resource);
+
+      // DELETE: Forbidden - use tombstones
+      allow delete: if false;
+
+    }
+
+    // ==================== DENY ALL OTHER ACCESS ====================
+
+    // Deny access to any other collections/paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+  }
+}
